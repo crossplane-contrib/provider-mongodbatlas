@@ -404,8 +404,11 @@ func ConfigureMongoDBAtlas(p *config.Provider) {
 				Extractor:     refs.ExtractParamPath(refs.ClientID, true),
 			},
 		}
-		r.ExternalName.GetIDFn = refs.GetIDFromParamsAndExternalName("/", 2, refs.OrgID, "client_id")
-		r.ExternalName.GetExternalNameFn = refs.ExternalNameFromIDOrState("/", 2, 0, "secret_id")
+		// No "id" attribute: Read finds the secret by secret_id, so an import
+		// copies the external name into it, unless secret_id was already
+		// restored from status.atProvider.
+		r.ExternalName = computedKeyID("secret_id")
+		r.TerraformPluginFrameworkIsStateEmptyFn = refs.StateEmptyWhenAttributeUnset("secret_id")
 	})
 
 	p.AddResourceConfigurator("mongodbatlas_service_account_access_list_entry", func(r *config.Resource) {

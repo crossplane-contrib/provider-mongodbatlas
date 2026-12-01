@@ -95,6 +95,7 @@ func (d certsDir) BeforeApply(certsDirSet *bool) error {
 type startCmd struct {
 	CertsDir                 certsDir      `default:"${defaultCertsDir}"                  env:"${defautCertsDirEnvVar}"                                                                              help:"The directory that contains the server key and certificate"`
 	ChangelogsSocketPath     string        `default:"/var/run/changelogs/changelogs.sock" env:"CHANGELOGS_SOCKET_PATH"                                                                               help:"Path for changelogs socket (if enabled)"`
+	ClientCacheTTL           time.Duration `default:"30m"                                 env:"CLIENT_CACHE_TTL"                                                                                     help:"How long a configured MongoDB Atlas client is reused for the same credentials. Zero builds a new client on every reconcile."`
 	EnableChangeLogs         bool          `default:"false"                               env:"ENABLE_CHANGE_LOGS"                                                                                   help:"Enable support for capturing change logs during reconciliation."`
 	EnableManagementPolicies bool          `default:"true"                                env:"ENABLE_MANAGEMENT_POLICIES"                                                                           help:"Enable support for Management Policies."`
 	EnableSecretCache        bool          `default:"true"                                env:"ENABLE_SECRET_CACHE"                                                                                  help:"Enable caching of Secrets via an informer. Disabling it routes Secret reads through live API calls, trading memory for API server QPS."`
@@ -243,14 +244,19 @@ func main() {
 	metrics.Registry.MustRegister(metricRecorder)
 	metrics.Registry.MustRegister(stateMetrics)
 
+	// One pair of Terraform provider instances serves both scopes' configurations
+	// and the setup, which configures the SDKv2 instance.
 	sdkProvider := xpshim.GetSDKProvider()
 	fwProvider := xpshim.GetFrameworkProvider()
-	setupFn := clients.TerraformSetupBuilder(sdkProvider, fwProvider)
+	setupFn := clients.TerraformSetupBuilder(sdkProvider, fwProvider, cli.Start.ClientCacheTTL)
 	otStore := tjcontroller.NewOperationStore(log)
+	// Both scopes share one limiter: --max-reconcile-rate is the rate of the
+	// whole provider.
+	globalRateLimiter := ratelimiter.NewGlobal(cli.Start.MaxReconcileRate)
 
 	clusterOpts := tjcontroller.Options{
 		Logger:                  log,
-		GlobalRateLimiter:       ratelimiter.NewGlobal(cli.Start.MaxReconcileRate),
+		GlobalRateLimiter:       globalRateLimiter,
 		PollInterval:            cli.Start.PollInterval,
 		MaxConcurrentReconciles: cli.Start.MaxReconcileRate,
 		Features:                &feature.Flags{},
@@ -259,7 +265,7 @@ func main() {
 			MRMetrics:               metricRecorder,
 			MRStateMetrics:          stateMetrics,
 		},
-		Provider:              config.GetidentifierFromProvider(),
+		Provider:              config.GetProvider(sdkProvider, fwProvider),
 		SetupFn:               setupFn,
 		OperationTrackerStore: otStore,
 		PollJitter:            pollJitter,
@@ -268,7 +274,7 @@ func main() {
 
 	namespacedOpts := tjcontroller.Options{
 		Logger:                  log,
-		GlobalRateLimiter:       ratelimiter.NewGlobal(cli.Start.MaxReconcileRate),
+		GlobalRateLimiter:       globalRateLimiter,
 		PollInterval:            cli.Start.PollInterval,
 		MaxConcurrentReconciles: cli.Start.MaxReconcileRate,
 		Features:                &feature.Flags{},
@@ -277,7 +283,7 @@ func main() {
 			MRMetrics:               metricRecorder,
 			MRStateMetrics:          stateMetrics,
 		},
-		Provider:              config.GetProviderNamespaced(),
+		Provider:              config.GetProviderNamespaced(sdkProvider, fwProvider),
 		SetupFn:               setupFn,
 		OperationTrackerStore: otStore,
 		PollJitter:            pollJitter,
@@ -423,10 +429,11 @@ func newDiffServer(log logging.Logger) (*diffserver.Server, *runtime.Scheme, err
 	if err := apisNamespaced.AddToScheme(scheme); err != nil {
 		return nil, nil, errors.Wrap(err, "cannot add namespaced MongoDBAtlas APIs to the diff server scheme")
 	}
+	sdk, fw := xpshim.GetSDKProvider(), xpshim.GetFrameworkProvider()
 	s := diffserver.NewServer(
-		diffserver.WithProviderConfigurations(config.GetidentifierFromProvider(), config.GetProviderNamespaced()),
+		diffserver.WithProviderConfigurations(config.GetProvider(sdk, fw), config.GetProviderNamespaced(sdk, fw)),
 		diffserver.WithLogger(log),
-		diffserver.WithTerraformSetupFn(clients.OfflineTerraformSetupBuilder(xpshim.GetFrameworkProvider())),
+		diffserver.WithTerraformSetupFn(clients.OfflineTerraformSetupBuilder(fw)),
 	)
 	return s, scheme, nil
 }

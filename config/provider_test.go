@@ -188,6 +188,8 @@ func TestComputedKeyFrameworkResources(t *testing.T) {
 		"mongodbatlas_org_log_integration":                 "integration_id",
 		"mongodbatlas_project_mcp_config":                  "mcp_config_id",
 		"mongodbatlas_project_mcp_config_secret":           "secret_id",
+		"mongodbatlas_project_service_account_secret":      "secret_id",
+		"mongodbatlas_service_account_secret":              "secret_id",
 		"mongodbatlas_stream_connection_failover":          "failover_connection_id",
 	}
 	p := testProviderNamespaced()

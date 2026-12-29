@@ -125,6 +125,8 @@ resources this is set automatically after creation. For importing existing resou
 | `mongodbatlas_third_party_integration` | `projectId` (**ref**), `type` | `id` (integration ID) |
 | `mongodbatlas_x509_authentication_database_user` | `projectId` (**ref**), `username` (user certificates only) | |
 
+Atlas returns the `secret` value of a service account secret only when the secret is created. An imported `ServiceAccountSecret` (org or project) therefore has no `attribute.secret` key in its connection secret.
+
 ## Non-importable
 
 The following resources do not support import:
